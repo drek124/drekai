@@ -34,7 +34,7 @@ class Chat:
     async def generate_reply(
             self, prompt: str = None, prompt_role: str = 'user', *, thinking_callback = None,
             tools: list[Tool] = None, sandbox_params = {}, stream_callback = None, options: ChatSettings = None,
-            items: list[MessageItem] = [], 
+            items: list[MessageItem] = [], batch_callback = None, tool_callback = None,
     ) -> HttpxBinaryResponseContent:
         """## Response Generation
         ### Parameters
@@ -46,6 +46,8 @@ class Chat:
         - stream_callback: `async callback(chunk: str)`; sets `stream` to `True`
         - items: The list of chat items to insert in the message (e.g. images)
         - options: The overwrite of the chat settings
+        - batch_callback: `async callback(content: str | None, tool_calls: list)`; executed when the model finishes a turn that requests tool calls, before the tools run. The final turn isn't passed here, it's returned.
+        - tool_callback: `async callback(tool: Tool, args: dict, result)`; executed after each tool call. `args` only holds the model's arguments (no sandboxed parameters)
         """
         
         contents = [] + [item.value for item in items]
@@ -170,6 +172,10 @@ class Chat:
 
         # Tool Execution Phase
         if tool_calls:
+            if batch_callback:
+                await batch_callback(text_response, tool_calls)
+
+
             if getattr(self.model.parent_model, 'tool_compatability', None) == 'gemini':
                 # Convert Pydantic SDK object to dict if non-streaming
                 if not isinstance(self.messages[-1], dict) and hasattr(self.messages[-1], "model_dump"):
@@ -193,7 +199,8 @@ class Chat:
                         tool = t
                         break
 
-                args = json.loads(tc.function.arguments)
+                model_args = json.loads(tc.function.arguments or '{}')
+                args = dict(model_args)
                 for sp in tool.sandbox_params:
                     args[sp] = sandbox_params[sp]
 
@@ -206,15 +213,22 @@ class Chat:
                     tb = traceback.format_exc()
                     tool_response = f"ERROR: {e}" if options.show_tool_error_type else "TOOL ERROR"
                     logging.error(tb)
-                    
+
+                if tool_callback:
+                    await tool_callback(tool, model_args, tool_response)
+
                 last_tool = (ii == len(tool_calls))
                 response = await self.tool_response(
-                    tc.id, 
-                    tool_response, 
+                    tc.id,
+                    tool_response,
                     stream_callback=stream_callback,
-                    generate_response=last_tool, 
-                    sandbox_params=sandbox_params, 
-                    tools=tools
+                    generate_response=last_tool,
+                    sandbox_params=sandbox_params,
+                    tools=tools,
+                    thinking_callback=thinking_callback,
+                    options=options,
+                    batch_callback=batch_callback,
+                    tool_callback=tool_callback
                 )
 
                 if not last_tool:
@@ -247,8 +261,13 @@ class Chat:
             self.messages.remove(msg)
             break
 
-    async def tool_response(self, call_id: str, content, *, stream_callback, generate_response: bool = True, sandbox_params: dict = {}, tools = []):
+    async def tool_response(self, call_id: str, content, *, stream_callback, generate_response: bool = True, sandbox_params: dict = {}, tools = [],
+                            thinking_callback = None, options: ChatSettings = None, batch_callback = None, tool_callback = None):
         self.messages.append({'role': 'tool', 'tool_call_id': call_id, 'content': str(content)})
         if not generate_response: return
-        response = await self.generate_reply(tools=tools, sandbox_params=sandbox_params, stream_callback=stream_callback)
+        response = await self.generate_reply(
+            tools=tools, sandbox_params=sandbox_params, stream_callback=stream_callback,
+            thinking_callback=thinking_callback, options=options,
+            batch_callback=batch_callback, tool_callback=tool_callback
+        )
         return response

@@ -170,6 +170,24 @@ Created via `chatbot.start_chat()`. Manages conversation history.
 | `delete_first_message(role)` | Remove first message with given role |
 | `stop_live_generation()` | Stop an active stream mid-generation |
 
+#### Tool progress callbacks
+Long agentic tasks run several model turns ("batches") before the final reply. To follow them live, pass:
+
+- `batch_callback(content, tool_calls)` – called when a turn requests tool calls, with that turn's text (may be `None`), before the tools run.
+- `tool_callback(tool, args, result)` – called after each tool runs; `args` holds only the model's arguments.
+
+```python
+async def on_batch(content, tool_calls):
+    if content:
+        print(content)
+
+async def on_tool(tool, args, result):
+    print(f"- used {tool.name}")
+
+r = await chat.generate_reply("Set up the server", tools=tools,
+                              batch_callback=on_batch, tool_callback=on_tool)
+```
+
 ### `ChatSettings(max_tokens, show_tool_error_type)`
 Per-chat configuration.
 
