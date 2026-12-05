@@ -24,12 +24,12 @@ class Chat:
 
 
 
-    def add_message_to_context(self, content: str, role: str = 'user'):
+    def add_message_to_context(self, content: str, role: str = 'user', extra_data: dict = {}):
         """Adds a message to the messages context."""
         self.messages.append({
             "role": role,
             "content": str(content)
-        })
+        } | extra_data)
 
     async def generate_reply(
             self, prompt: str = None, prompt_role: str = 'user', *, thinking_callback = None,
