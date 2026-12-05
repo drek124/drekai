@@ -23,5 +23,6 @@ SOFTWARE.
 from .chat import Chat
 from .model import Model, Chatbot
 from .settings import ChatSettings
+from .tools import SilentToolException
 
-__all__ = ["Chat", "Chatbot", "Model", "ChatSettings"]
+__all__ = ["Chat", "Chatbot", "Model", "ChatSettings", "SilentToolException"]

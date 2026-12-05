@@ -21,6 +21,15 @@ class SandboxParam:
     """Flag a parameter as sandboxed"""
     pass # Useless, just meant to be a flag nothing more
 
+class SilentToolException(Exception):
+    """Raise inside a tool to abandon the reply without telling the model anything.
+
+    No tool message is added to the context and no follow-up generation happens;
+    the exception propagates out of `Chat.generate_reply`, so the caller must catch it.
+    Use it when the tool's result has already been put in the context some other way
+    (e.g. with `Chat.add_message_to_context(..., role='tool', extra_data={'tool_call_id': ...})`)."""
+    pass
+
 class Tool:
     def __init__(
             self, name: str = MISSING, *, description: str = MISSING,

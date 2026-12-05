@@ -4,7 +4,7 @@ import string
 import json
 import traceback
 import logging
-from .tools import Tool
+from .tools import Tool, SilentToolException
 from .messaging import MessageItem
 from .settings import ChatSettings
 from openai import HttpxBinaryResponseContent
@@ -48,6 +48,8 @@ class Chat:
         - options: The overwrite of the chat settings
         - batch_callback: `async callback(content: str | None, tool_calls: list)`; executed when the model finishes a turn that requests tool calls, before the tools run. The final turn isn't passed here, it's returned.
         - tool_callback: `async callback(tool: Tool, args: dict, result)`; executed after each tool call. `args` only holds the model's arguments (no sandboxed parameters)
+
+        A tool raising `SilentToolException` stops the reply: nothing is sent back to the model, the batch's remaining tool calls don't run, and the exception is re-raised from here.
         """
         
         contents = [] + [item.value for item in items]
@@ -209,6 +211,9 @@ class Chat:
                     await thinking_callback(reasoning_content)
                 try:
                     tool_response = await tool.callback(**args)
+
+                except SilentToolException:
+                    raise # Nothing goes back to the model; the caller handles it
 
                 except Exception as e:
                     tb = traceback.format_exc()
