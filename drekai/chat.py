@@ -194,6 +194,7 @@ class Chat:
             for ii, tc in enumerate(tool_calls, start=1):
                 tool = None
                 sandbox_params['_tc_index'] = ii # Add tool call index incase a tool needs it
+                sandbox_params['_tc_id'] = tc.id # ^ Same thing for tool call ID B)
                 for t in tools:
                     if t.name == tc.function.name:
                         tool = t
@@ -218,7 +219,7 @@ class Chat:
                     await tool_callback(tool, model_args, tool_response)
 
                 last_tool = (ii == len(tool_calls))
-                response = await self.tool_response(
+                response = await self._tool_response(
                     tc.id,
                     tool_response,
                     stream_callback=stream_callback,
@@ -261,7 +262,7 @@ class Chat:
             self.messages.remove(msg)
             break
 
-    async def tool_response(self, call_id: str, content, *, stream_callback, generate_response: bool = True, sandbox_params: dict = {}, tools = [],
+    async def _tool_response(self, call_id: str, content, *, stream_callback, generate_response: bool = True, sandbox_params: dict = {}, tools = [],
                             thinking_callback = None, options: ChatSettings = None, batch_callback = None, tool_callback = None):
         self.messages.append({'role': 'tool', 'tool_call_id': call_id, 'content': str(content)})
         if not generate_response: return
