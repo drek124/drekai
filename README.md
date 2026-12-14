@@ -174,18 +174,33 @@ Created via `chatbot.start_chat()`. Manages conversation history.
 Long agentic tasks run several model turns ("batches") before the final reply. To follow them live, pass:
 
 - `batch_callback(content, tool_calls)` – called when a turn requests tool calls, with that turn's text (may be `None`), before the tools run.
-- `tool_callback(tool, args, result)` – called after each tool runs; `args` holds only the model's arguments.
+- `tool_callback(tool, args, result, error)` – called after each tool runs; `args` holds only the model's arguments, `error` is the exception the tool raised (or `None` if it returned normally).
 
 ```python
 async def on_batch(content, tool_calls):
     if content:
         print(content)
 
-async def on_tool(tool, args, result):
-    print(f"- used {tool.name}")
+async def on_tool(tool, args, result, error):
+    print(f"- {'failed' if error else 'used'} {tool.name}")
 
 r = await chat.generate_reply("Set up the server", tools=tools,
                               batch_callback=on_batch, tool_callback=on_tool)
+```
+
+#### Tool errors
+- Raise `ToolError("message")` in a tool for an expected failure (bad input, missing permission, not found...). The model gets `ERROR: message` (even with `show_tool_error_type=False`), no traceback is logged, and `tool_callback` receives it as `error`.
+- Any other exception is logged with its traceback; the model gets `ERROR: <exception>`, or `TOOL ERROR` with `show_tool_error_type=False`.
+- Raise `SilentToolException` to end the reply without sending the model anything; it's re-raised from `generate_reply`.
+
+```python
+from drekai.tools import ToolError
+
+async def kick_member(member_id: int):
+    """Kick a member"""
+    if member_id not in members:
+        raise ToolError("member not found")
+    ...
 ```
 
 ### `ChatSettings(max_tokens, show_tool_error_type)`

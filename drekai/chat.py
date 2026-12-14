@@ -4,7 +4,7 @@ import string
 import json
 import traceback
 import logging
-from .tools import Tool, SilentToolException
+from .tools import Tool, SilentToolException, ToolError
 from .messaging import MessageItem
 from .settings import ChatSettings
 from openai import HttpxBinaryResponseContent
@@ -47,9 +47,10 @@ class Chat:
         - items: The list of chat items to insert in the message (e.g. images)
         - options: The overwrite of the chat settings
         - batch_callback: `async callback(content: str | None, tool_calls: list)`; executed when the model finishes a turn that requests tool calls, before the tools run. The final turn isn't passed here, it's returned.
-        - tool_callback: `async callback(tool: Tool, args: dict, result)`; executed after each tool call. `args` only holds the model's arguments (no sandboxed parameters)
+        - tool_callback: `async callback(tool: Tool, args: dict, result, error: Exception | None)`; executed after each tool call. `args` only holds the model's arguments (no sandboxed parameters); `error` is the exception the tool raised, or `None` if it returned normally
 
         A tool raising `SilentToolException` stops the reply: nothing is sent back to the model, the batch's remaining tool calls don't run, and the exception is re-raised from here.
+        A tool raising `ToolError` sends `"ERROR: <message>"` to the model without logging a traceback (meant for expected failures).
         """
         
         contents = [] + [item.value for item in items]
@@ -209,19 +210,26 @@ class Chat:
 
                 if reasoning_content and thinking_callback:
                     await thinking_callback(reasoning_content)
+                tool_error = None
                 try:
                     tool_response = await tool.callback(**args)
 
                 except SilentToolException:
                     raise # Nothing goes back to the model; the caller handles it
 
+                except ToolError as e:
+                    # Expected failure: its message is meant for the model, and there's no traceback worth logging
+                    tool_error = e
+                    tool_response = f"ERROR: {e}"
+
                 except Exception as e:
+                    tool_error = e
                     tb = traceback.format_exc()
                     tool_response = f"ERROR: {e}" if options.show_tool_error_type else "TOOL ERROR"
                     logging.error(tb)
 
                 if tool_callback:
-                    await tool_callback(tool, model_args, tool_response)
+                    await tool_callback(tool, model_args, tool_response, tool_error)
 
                 last_tool = (ii == len(tool_calls))
                 response = await self._tool_response(

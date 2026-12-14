@@ -30,6 +30,14 @@ class SilentToolException(Exception):
     (e.g. with `Chat.add_message_to_context(..., role='tool', extra_data={'tool_call_id': ...})`)."""
     pass
 
+class ToolError(Exception):
+    """Raise inside a tool for an expected failure (bad input, missing permission, not found...).
+
+    The model receives `"ERROR: <message>"` whatever `ChatSettings.show_tool_error_type` says,
+    since the message is written for it, and no traceback is logged.
+    `tool_callback` gets the exception as its `error` argument, like any other exception a tool raises."""
+    pass
+
 class Tool:
     def __init__(
             self, name: str = MISSING, *, description: str = MISSING,
