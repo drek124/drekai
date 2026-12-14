@@ -203,32 +203,50 @@ class Chat:
                         tool = t
                         break
 
-                model_args = json.loads(tc.function.arguments or '{}')
-                args = dict(model_args)
-                for sp in tool.sandbox_params:
-                    args[sp] = sandbox_params[sp]
-
                 if reasoning_content and thinking_callback:
                     await thinking_callback(reasoning_content)
                 tool_error = None
+                model_args = {}
+                raw_args = tc.function.arguments or '{}'
                 try:
-                    tool_response = await tool.callback(**args)
+                    model_args = json.loads(raw_args)
+                    if not isinstance(model_args, dict):
+                        raise ValueError(f"expected a JSON object, got {type(model_args).__name__}")
+                except ValueError as e:  # JSONDecodeError is a ValueError
+                    # The model sent broken arguments (e.g. two objects glued together): the tool doesn't run, and the
+                    # model gets told so it can retry, instead of the whole reply crashing
+                    logging.warning(f"Tool call {tc.function.name!r} ({tc.id}) has invalid arguments: {e}; raw: {raw_args[:2000]}")
+                    tool_error = ToolError(f"your arguments for {tc.function.name} weren't valid JSON ({e}), so it didn't run; call it again with one valid JSON object")
+                    model_args = {}
+                    self._blank_tool_args(tc.id)
 
-                except SilentToolException:
-                    raise # Nothing goes back to the model; the caller handles it
+                if tool is None:
+                    logging.warning(f"Model called an unknown tool {tc.function.name!r} ({tc.id})")
+                    tool_response = f"ERROR: there's no tool named {tc.function.name}"
+                elif tool_error:
+                    tool_response = f"ERROR: {tool_error}"
+                else:
+                    args = dict(model_args)
+                    for sp in tool.sandbox_params:
+                        args[sp] = sandbox_params[sp]
+                    try:
+                        tool_response = await tool.callback(**args)
 
-                except ToolError as e:
-                    # Expected failure: its message is meant for the model, and there's no traceback worth logging
-                    tool_error = e
-                    tool_response = f"ERROR: {e}"
+                    except SilentToolException:
+                        raise # Nothing goes back to the model; the caller handles it
 
-                except Exception as e:
-                    tool_error = e
-                    tb = traceback.format_exc()
-                    tool_response = f"ERROR: {e}" if options.show_tool_error_type else "TOOL ERROR"
-                    logging.error(tb)
+                    except ToolError as e:
+                        # Expected failure: its message is meant for the model, and there's no traceback worth logging
+                        tool_error = e
+                        tool_response = f"ERROR: {e}"
 
-                if tool_callback:
+                    except Exception as e:
+                        tool_error = e
+                        tb = traceback.format_exc()
+                        tool_response = f"ERROR: {e}" if options.show_tool_error_type else "TOOL ERROR"
+                        logging.error(tb)
+
+                if tool_callback and tool is not None:
                     await tool_callback(tool, model_args, tool_response, tool_error)
 
                 last_tool = (ii == len(tool_calls))
@@ -274,6 +292,20 @@ class Chat:
             if msg['role'] != role: continue
             self.messages.remove(msg)
             break
+
+    def _blank_tool_args(self, call_id: str):
+        """Swaps a tool call's unparseable arguments for `{}` in the history, so APIs that validate the
+        history's tool call arguments don't reject every later request."""
+        for m in reversed(self.messages):
+            calls = m.get('tool_calls') if isinstance(m, dict) else getattr(m, 'tool_calls', None)
+            for c in calls or []:
+                if (c.get('id') if isinstance(c, dict) else c.id) != call_id:
+                    continue
+                if isinstance(c, dict):
+                    c['function']['arguments'] = '{}'
+                else:
+                    c.function.arguments = '{}'
+                return
 
     async def _tool_response(self, call_id: str, content, *, stream_callback, generate_response: bool = True, sandbox_params: dict = {}, tools = [],
                             thinking_callback = None, options: ChatSettings = None, batch_callback = None, tool_callback = None):

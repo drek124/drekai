@@ -192,6 +192,7 @@ r = await chat.generate_reply("Set up the server", tools=tools,
 - Raise `ToolError("message")` in a tool for an expected failure (bad input, missing permission, not found...). The model gets `ERROR: message` (even with `show_tool_error_type=False`), no traceback is logged, and `tool_callback` receives it as `error`.
 - Any other exception is logged with its traceback; the model gets `ERROR: <exception>`, or `TOOL ERROR` with `show_tool_error_type=False`.
 - Raise `SilentToolException` to end the reply without sending the model anything; it's re-raised from `generate_reply`.
+- If the model sends arguments that aren't one valid JSON object, the tool doesn't run: the model gets an `ERROR:` asking it to retry, `tool_callback` gets a `ToolError`, and the call's arguments are swapped for `{}` in the history. A call to a tool that doesn't exist gets an `ERROR:` too (no `tool_callback`).
 
 ```python
 from drekai.tools import ToolError
