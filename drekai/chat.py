@@ -18,6 +18,10 @@ class Chat:
                     "content": model.system_prompt
                 }]
         self.total_tokens: int = 0
+        # The same usage split up, since each part has its own price. `input_tokens` includes `cached_tokens`
+        self.input_tokens: int = 0
+        self.cached_tokens: int = 0
+        self.output_tokens: int = 0
         self.options: ChatSettings = options or DEFAULT_OPTIONS
         self._stop_event: asyncio.Event | None = None
         self.id: str = (self.model.id + '-' + ''.join(random.choice(string.ascii_lowercase) for _ in range(15))).upper()
@@ -30,6 +34,16 @@ class Chat:
             "role": role,
             "content": str(content)
         } | extra_data)
+
+    def _count_usage(self, usage):
+        """Adds one request's usage to the chat's counters."""
+        details = getattr(usage, 'prompt_tokens_details', None)
+        # DeepSeek reports cache hits in its own field, the rest use OpenAI's
+        cached = getattr(details, 'cached_tokens', None) or getattr(usage, 'prompt_cache_hit_tokens', None) or 0
+        self.total_tokens += usage.total_tokens
+        self.input_tokens += usage.prompt_tokens or 0
+        self.cached_tokens += cached
+        self.output_tokens += usage.completion_tokens or 0
 
     async def generate_reply(
             self, prompt: str = None, prompt_role: str = 'user', *, thinking_callback = None,
@@ -114,7 +128,7 @@ class Chat:
                     return assistant_msg
                 # Track token usage if included in stream
                 if chunk.usage:
-                    self.total_tokens += chunk.usage.total_tokens
+                    self._count_usage(chunk.usage)
 
                 if not chunk.choices:
                     continue
@@ -165,7 +179,7 @@ class Chat:
         else:
             # Non-streaming path
             self.messages.append(r.choices[0].message)
-            self.total_tokens += r.usage.total_tokens
+            self._count_usage(r.usage)
             text_response = r.choices[0].message.content
             tool_calls = r.choices[0].message.tool_calls
             reasoning_content = getattr(r.choices[0].message, 'reasoning_content', None)
