@@ -1,4 +1,5 @@
 import asyncio
+import inspect
 import random
 import string
 import json
@@ -84,15 +85,6 @@ class Chat:
         
         if options.max_tokens:
             params['max_tokens'] = options.max_tokens
-        if self.model.parent_model.tool_compatability == 'gemini':
-           
-            for tool in tools:
-                if 'required' not in tool.raw.get('function', {}): 
-                    continue
-                preq = tool.raw['function']['required']
-                tool.raw['function']['parameters']['required'] = preq
-                tool.raw['function'].pop('required')
-
 
         if tools:
             params['tools'] = [tool.raw for tool in tools]
@@ -244,6 +236,12 @@ class Chat:
                     for sp in tool.sandbox_params:
                         args[sp] = sandbox_params[sp]
                     try:
+                        try:
+                            inspect.signature(tool.callback).bind(**args)
+                        except TypeError as e:
+                            # The model left out a required argument or made one up: tell it which, so it can retry
+                            logging.warning(f"Tool call {tc.function.name!r} ({tc.id}) has wrong arguments: {e}")
+                            raise ToolError(f"wrong arguments for {tc.function.name}: {e}; it didn't run, call it again with the right arguments") from e
                         tool_response = await tool.callback(**args)
 
                     except SilentToolException:

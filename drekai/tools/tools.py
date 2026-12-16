@@ -103,10 +103,9 @@ class Tool:
                 'description': self.description,
                 'parameters': {
                     'type': 'object',
-                    'properties': {}
-                },
-                'required': []
-
+                    'properties': {},
+                    'required': []
+                }
             }
         }
         for pname, param in self.params.items():
@@ -136,7 +135,7 @@ class Tool:
             required: bool = param.default is _empty
 
             if required:
-                self.raw['function']['required'].append(pname)
+                self.raw['function']['parameters']['required'].append(pname)
 
             self.raw['function']['parameters']['properties'][param.name] = {'type': TOOL_PARAM_CLASSES[ptype]}
 
