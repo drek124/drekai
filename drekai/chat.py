@@ -189,6 +189,9 @@ class Chat:
 
         # Tool Execution Phase
         if tool_calls:
+            # Before anything can stop the reply (a callback, a silent tool), so the history never keeps broken arguments
+            parsed_args = [self._parse_tool_args(tc) for tc in tool_calls]
+
             if batch_callback:
                 await batch_callback(text_response, tool_calls)
 
@@ -220,20 +223,12 @@ class Chat:
                 if reasoning_content and thinking_callback:
                     await thinking_callback(reasoning_content)
                 tool_error = None
-                model_args = {}
-                raw_args = tc.function.arguments or '{}'
-                try:
-                    model_args = json.loads(raw_args)
-                    if not isinstance(model_args, dict):
-                        raise ValueError(f"expected a JSON object, got {type(model_args).__name__}")
-                except ValueError as e:  # JSONDecodeError is a ValueError
-                    # The model sent broken arguments (e.g. two objects glued together): the tool doesn't run, and the
-                    # model gets told so it can retry, instead of the whole reply crashing
-                    logging.warning(f"Tool call {tc.function.name!r} ({tc.id}) has invalid arguments: {e}; raw: {raw_args[:2000]}")
-                    tool_error = ToolError(f"your arguments for {tc.function.name} weren't valid JSON ({e}), so it didn't run; call it again with one valid JSON object"
+                model_args, args_error = parsed_args[ii - 1]
+                if args_error:
+                    # Broken arguments (e.g. two objects glued together): the tool doesn't run, and the model gets told
+                    # so it can retry, instead of the whole reply crashing
+                    tool_error = ToolError(f"your arguments for {tc.function.name} weren't valid JSON ({args_error}), so it didn't run; call it again with one valid JSON object"
                                            + (". Your reply hit the length limit, so make it shorter or split it over several calls" if cut_off else ''))
-                    model_args = {}
-                    self._blank_tool_args(tc.id)
 
                 if tool is None:
                     logging.warning(f"Model called an unknown tool {tc.function.name!r} ({tc.id})")
@@ -314,9 +309,26 @@ class Chat:
             self.messages.remove(msg)
             break
 
+    def _parse_tool_args(self, tc) -> tuple[dict, ValueError | None]:
+        """Returns a tool call's `(arguments, error)`. Arguments that aren't a JSON object get blanked in the history.
+        Missing ones (`''` or `None`, e.g. for a tool without parameters) count as `{}`, with no error."""
+        raw = tc.function.arguments
+        if not raw:
+            self._blank_tool_args(tc.id)
+            return {}, None
+        try:
+            args = json.loads(raw)
+            if not isinstance(args, dict):
+                raise ValueError(f"expected a JSON object, got {type(args).__name__}")
+            return args, None
+        except ValueError as e:  # JSONDecodeError is a ValueError
+            logging.warning(f"Tool call {tc.function.name!r} ({tc.id}) has invalid arguments: {e}; raw: {raw[:2000]}")
+            self._blank_tool_args(tc.id)
+            return {}, e
+
     def _blank_tool_args(self, call_id: str):
-        """Swaps a tool call's unparseable arguments for `{}` in the history, so APIs that validate the
-        history's tool call arguments don't reject every later request."""
+        """Swaps a tool call's missing or unparseable arguments for `{}` in the history, so APIs that validate the
+        history's tool call arguments (e.g. Fireworks) don't reject every later request."""
         for m in reversed(self.messages):
             calls = m.get('tool_calls') if isinstance(m, dict) else getattr(m, 'tool_calls', None)
             for c in calls or []:
