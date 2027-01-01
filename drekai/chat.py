@@ -89,19 +89,26 @@ class Chat:
         if tools:
             params['tools'] = [tool.raw for tool in tools]
 
-        if not self.model.thinking:
-            params["extra_body"] = {
-            "thinking": {"type": "disabled"}
-        }
+        # Only ever one of `thinking` and `reasoning_effort`: some APIs (e.g. Fireworks) refuse a request with both
+        extra_body = dict(options.extra_body or {})
+        if self.model.thinking:
+            params['reasoning_effort'] = self.model.reasoning_effort
+        elif 'deepseek.com' in self.model.parent_model.base_url:
+            extra_body['thinking'] = {"type": "disabled"}  # DeepSeek's own API has its own switch
+        else:
+            params['reasoning_effort'] = 'none'
+
+        if extra_body:
+            params['extra_body'] = extra_body
 
         stream = True if stream_callback else False
+        cut_off = False  # The reply hit max_tokens
         
 
         r = await self.model.client.chat.completions.create(
         model=self.model.parent_model.id,
         messages=self.messages,
         stream=stream,
-        reasoning_effort=self.model.reasoning_effort, 
         temperature=self.model.temperature, 
         **params
     )
@@ -175,6 +182,7 @@ class Chat:
             text_response = r.choices[0].message.content
             tool_calls = r.choices[0].message.tool_calls
             reasoning_content = getattr(r.choices[0].message, 'reasoning_content', None)
+            cut_off = getattr(r.choices[0], 'finish_reason', None) == 'length'
 
 
         
@@ -222,7 +230,8 @@ class Chat:
                     # The model sent broken arguments (e.g. two objects glued together): the tool doesn't run, and the
                     # model gets told so it can retry, instead of the whole reply crashing
                     logging.warning(f"Tool call {tc.function.name!r} ({tc.id}) has invalid arguments: {e}; raw: {raw_args[:2000]}")
-                    tool_error = ToolError(f"your arguments for {tc.function.name} weren't valid JSON ({e}), so it didn't run; call it again with one valid JSON object")
+                    tool_error = ToolError(f"your arguments for {tc.function.name} weren't valid JSON ({e}), so it didn't run; call it again with one valid JSON object"
+                                           + (". Your reply hit the length limit, so make it shorter or split it over several calls" if cut_off else ''))
                     model_args = {}
                     self._blank_tool_args(tc.id)
 

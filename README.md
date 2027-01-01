@@ -204,8 +204,8 @@ async def kick_member(member_id: int):
     ...
 ```
 
-### `ChatSettings(max_tokens, show_tool_error_type)`
-Per-chat configuration.
+### `ChatSettings(max_tokens, show_tool_error_type, extra_body)`
+Per-chat configuration. `extra_body` adds provider-specific fields to the request (e.g. `{"prompt_cache_key": "..."}`).
 
 ### `Tool(name, description, callback)`
 An AI-callable function.
